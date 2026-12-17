@@ -6,9 +6,37 @@ A specification of a payment orchestration backend: one API for merchants, sever
 
 ## Current state
 
-Specification stage. There is no code yet and no acceptance criterion has been run: see the [traceability matrix](docs/10_quality/traceability_matrix.md). Stack: [TypeScript, Cloudflare Workers, PostgreSQL on Neon](docs/05_architecture/architectural_decisions.md#adr-009-implementation-stack).
+Stage 1 of 3 is built: payments, idempotency, the status machine, the PSP simulator, PSP webhooks, the outbox and merchant notifications. **17 of 27 acceptance criteria pass** (all of UC-001 and UC-002), on embedded PostgreSQL: see the [traceability matrix](docs/10_quality/traceability_matrix.md). Nothing is deployed yet.
+
+Not built yet: 3DS (UC-003) and the Stripe adapter, status sync for results that never arrive, failover to a second PSP, the public demo. Stack: [TypeScript, Cloudflare Workers, PostgreSQL on Neon](docs/05_architecture/architectural_decisions.md#adr-009-implementation-stack).
 
 Planned order: core with the simulator → Stripe and 3DS → routing, failover and a public demo.
+
+## Run it
+
+Node 22 or newer.
+
+```
+npm install
+npm test          # all tests, no database server needed
+npm run matrix    # tests, then writes the results into the traceability matrix
+```
+
+With a PostgreSQL database (`DATABASE_URL`, from the environment or `.env`):
+
+```
+npm run db:apply  # creates the tables in an empty database
+npm run db:seed   # needs DEMO_API_KEY
+npm run dev       # needs DATABASE_URL and SIMULATOR_WEBHOOK_SECRET in .dev.vars
+```
+
+| Folder | Contents |
+| --- | --- |
+| `src/core` | Payment logic |
+| `src/http` | API routes |
+| `src/outbox` | Event publishing, merchant webhooks, recovery of stuck attempts |
+| `src/simulator` | The PSP simulator |
+| `test` | Tests, one per acceptance criterion in `test/uc` |
 
 ## Scope of this release
 

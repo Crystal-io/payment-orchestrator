@@ -111,3 +111,18 @@ The contracts and the schema in this repository do not depend on the choice. The
 **Status:** Accepted
 
 **Decision.** The non-functional requirements in the use cases (99.95% availability, 500 requests per second, 10 million payments per day) describe a production system. This release runs on free tiers and does not claim or test them. Only the acceptance criteria are reported as met or not met.
+
+## ADR-012. Background work without a queue, tests on embedded PostgreSQL
+
+**Status:** Accepted for stage 1
+
+**Decision.**
+
+- The outbox, merchant retries and simulator webhooks are processed right after an API request and by a Cron Trigger every 30 minutes. Cloudflare Queues from ADR-009 are not used yet.
+- Tests run on PGlite, PostgreSQL compiled to WebAssembly, so anyone can run them without a server. `TEST_DB=neon` runs the same tests on a real database in a throwaway schema.
+
+**Why.** A cron every minute would keep the Neon database from ever suspending and use up the free compute.
+
+**Consequence.** Without traffic, a retry scheduled for 10 seconds or 1 minute later happens at the next cron run. The public demo (stage 3) needs precise timers: Queues or Durable Object alarms.
+
+PGlite has a single connection, so row locks and parallel requests are only proven by a run on a real server.

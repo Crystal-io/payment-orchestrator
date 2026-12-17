@@ -38,4 +38,5 @@ erDiagram
 - The routing decision is inserted before its attempt, so the link is stored on the attempt (`routing_decision_id`) and read the other way for the decision.
 - Amounts are integers in minor units.
 - No table holds card numbers. `webhook_secret` and `api_key_hash` hold test values only; API keys are stored hashed.
-- The simulator keeps its own data outside this schema, like any external PSP.
+- `rate_limit_windows` counts requests per merchant and second.
+- The simulator keeps its own tables ([db/simulator.sql](../../db/simulator.sql)); the platform never reads them.

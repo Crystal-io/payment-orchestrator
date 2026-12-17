@@ -64,7 +64,7 @@ paths:
           description: '`IDEMPOTENCY_PAYLOAD_MISMATCH`, `IDEMPOTENCY_KEY_EXPIRED`'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '422':
-          description: '`UNSUPPORTED_CURRENCY`, `UNSUPPORTED_PAYMENT_METHOD`, `INVALID_AMOUNT`, `INVALID_RETURN_URL`'
+          description: '`UNSUPPORTED_CURRENCY`, `UNSUPPORTED_PAYMENT_METHOD`, `INVALID_AMOUNT`, `INVALID_RETURN_URL`, `PAYMENT_METHOD_REQUIRED` (`AUTO_PROCESS` without a token)'
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -317,7 +317,7 @@ components:
           description: Default is the merchant's setting, `AUTO_PROCESS` if it has none
         payment_method_details:
           $ref: '#/components/schemas/PaymentMethodDetails'
-          description: Required for `AUTO_PROCESS` to succeed
+          description: Required for `AUTO_PROCESS`
         return_url: { type: string, format: uri }
         browser_info: { $ref: '#/components/schemas/BrowserInfo' }
         customer_ip: { type: string }

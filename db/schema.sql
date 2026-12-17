@@ -179,6 +179,7 @@ create table idempotency_records (
 -- Outbox. It is also the event journal shown by GET /v1/payments/{id}/events.
 create table outbox_events (
     id               uuid primary key,
+    seq              bigint generated always as identity,
     merchant_id      uuid not null references merchants (id),
     payment_id       uuid references payments (id),
     event_type       text not null,
@@ -189,7 +190,7 @@ create table outbox_events (
     next_publish_at  timestamptz not null default now()
 );
 create index outbox_unpublished on outbox_events (next_publish_at) where published_at is null;
-create index events_by_payment on outbox_events (payment_id, created_at);
+create index events_by_payment on outbox_events (payment_id, seq);
 
 create table merchant_webhook_deliveries (
     id                    uuid primary key,
@@ -205,6 +206,14 @@ create table merchant_webhook_deliveries (
     updated_at            timestamptz not null default now()
 );
 create index deliveries_due on merchant_webhook_deliveries (next_attempt_at) where status = 'PENDING';
+
+-- UC-001 BR-015: requests per merchant per second.
+create table rate_limit_windows (
+    merchant_id    uuid not null references merchants (id),
+    window_second  bigint not null,
+    request_count  integer not null default 1,
+    primary key (merchant_id, window_second)
+);
 
 create table payment_status_history (
     id          bigint generated always as identity primary key,

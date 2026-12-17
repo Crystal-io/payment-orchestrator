@@ -21,6 +21,8 @@ The merchant sends a platform token. The adapter translates it. Stripe values ar
 
 A token without a Stripe value is supported by the simulator only, and routing excludes Stripe for it.
 
+The simulator does not support the three 3DS and exemption tokens yet (stage 2).
+
 "Provider down" is not a token. It is a switch in the simulator, so the same payment can fail over to Stripe.
 
 ## 2. Stripe PaymentIntent → platform
