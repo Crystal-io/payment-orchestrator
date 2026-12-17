@@ -2,7 +2,7 @@
 
 27 acceptance criteria, 27 automated tests. A test is named after its criterion. The result column is filled only from a real test run.
 
-Last run: 2026-12-17, embedded PostgreSQL (PGlite). **17 of 27 criteria pass.**
+Last run: 2026-12-17, embedded PostgreSQL (PGlite). **27 of 27 criteria pass.**
 
 ## UC-001 Create Payment
 
@@ -35,16 +35,16 @@ Last run: 2026-12-17, embedded PostgreSQL (PGlite). **17 of 27 criteria pass.**
 
 | Criterion | Summary | Contract | Schema guarantee | Result |
 | --- | --- | --- | --- | --- |
-| UC003-AC-001 | Frictionless success | `authentication.flow = FRICTIONLESS` | Transaction `authentication_result` | Not run |
-| UC003-AC-002 | Challenge required | `REQUIRES_ACTION`, `next_action.expires_at` | `authentication_sessions` | Not run |
-| UC003-AC-003 | Challenge succeeds by webhook | `POST /webhooks/psp/{psp_code}` | Signed, unique event | Not run |
-| UC003-AC-004 | Authentication fails | `AUTHENTICATION_FAILED` | One attempt, no failover | Not run |
-| UC003-AC-005 | Customer abandons | `AUTHENTICATION_EXPIRED` | Session `EXPIRED`, source `PLATFORM` | Not run |
-| UC003-AC-006 | Duplicate request during 3DS | Same `next_action` | Stored response | Not run |
-| UC003-AC-007 | Duplicate webhook | 200, no change | Unique `(psp, psp_event_id)` | Not run |
-| UC003-AC-008 | Missing authentication context | 422 `MISSING_AUTHENTICATION_CONTEXT` | No attempt | Not run |
-| UC003-AC-009 | No 3DS-capable route | 422 `NO_3DS_CAPABLE_ROUTE_AVAILABLE` | No attempt | Not run |
-| UC003-AC-010 | Timeout during 3DS start | `PROCESSING` | Attempt `PENDING_UNKNOWN` | Not run |
+| UC003-AC-001 | Frictionless success | `authentication.flow = FRICTIONLESS` | Transaction `authentication_result` | Passed |
+| UC003-AC-002 | Challenge required | `REQUIRES_ACTION`, `next_action.expires_at` | `authentication_sessions` | Passed |
+| UC003-AC-003 | Challenge succeeds by webhook | `POST /webhooks/psp/{psp_code}` | Signed, unique event | Passed |
+| UC003-AC-004 | Authentication fails | `AUTHENTICATION_FAILED` | One attempt, no failover | Passed |
+| UC003-AC-005 | Customer abandons | `AUTHENTICATION_EXPIRED` | Session `EXPIRED`, source `PLATFORM` | Passed |
+| UC003-AC-006 | Duplicate request during 3DS | Same `next_action` | Stored response | Passed |
+| UC003-AC-007 | Duplicate webhook | 200, no change | Unique `(psp, psp_event_id)` | Passed |
+| UC003-AC-008 | Missing authentication context | 422 `MISSING_AUTHENTICATION_CONTEXT` | No attempt | Passed |
+| UC003-AC-009 | No 3DS-capable route | 422 `NO_3DS_CAPABLE_ROUTE_AVAILABLE` | No attempt | Passed |
+| UC003-AC-010 | Timeout during 3DS start | `PROCESSING` | Attempt `PENDING_UNKNOWN` | Passed |
 
 Tests run against the simulator, which can be told to behave as each criterion needs. The Stripe adapter gets separate integration tests in test mode.
 

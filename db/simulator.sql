@@ -14,7 +14,7 @@ create table simulator_charges (
     token               text not null,
     amount              bigint not null,
     currency            text not null,
-    status              text not null check (status in ('succeeded', 'failed', 'processing')),
+    status              text not null check (status in ('succeeded', 'failed', 'processing', 'requires_action')),
     decline_code        text,
     created_at          timestamptz not null
 );

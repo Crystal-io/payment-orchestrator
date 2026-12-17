@@ -12,7 +12,8 @@ export async function paymentView(q: Queryable, paymentId: string) {
   // A final transaction wins over the pending one.
   const [t] = a
     ? await q.query(
-        `select id from transactions where payment_attempt_id = $1 order by (status = 'PENDING'), created_at desc limit 1`,
+        `select id, authentication_flow, authentication_result from transactions
+         where payment_attempt_id = $1 order by (status = 'PENDING'), created_at desc limit 1`,
         [a.id],
       )
     : []
@@ -34,6 +35,13 @@ export async function paymentView(q: Queryable, paymentId: string) {
     }),
     ...(a && { payment_attempt_id: publicId('pa', a.id), routing_decision_id: publicId('rd', a.routing_decision_id), psp: a.psp }),
     ...(t && { transaction_id: publicId('txn', t.id) }),
+    ...(t && (t.authentication_flow || t.authentication_result) && {
+      authentication: {
+        required: true,
+        ...(t.authentication_flow && { flow: t.authentication_flow as string }),
+        ...(t.authentication_result && { result: t.authentication_result as string }),
+      },
+    }),
     requires_review: p.requires_review as boolean,
     correlation_id: p.correlation_id as string,
     created_at: new Date(p.created_at).toISOString(),

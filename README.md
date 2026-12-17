@@ -6,9 +6,11 @@ A specification of a payment orchestration backend: one API for merchants, sever
 
 ## Current state
 
-Stage 1 of 3 is built: payments, idempotency, the status machine, the PSP simulator, PSP webhooks, the outbox and merchant notifications. **17 of 27 acceptance criteria pass** (all of UC-001 and UC-002), on embedded PostgreSQL: see the [traceability matrix](docs/10_quality/traceability_matrix.md). Nothing is deployed yet.
+Stage 2 of 3 is built: payments, idempotency, the status machine, 3DS (challenge, frictionless, exemption, expiry), the PSP simulator, a real Stripe adapter (test mode), signed PSP webhooks, status sync, the outbox and merchant notifications. **All 27 acceptance criteria pass**, against the simulator: see the [traceability matrix](docs/10_quality/traceability_matrix.md). The suite also runs on a real Neon database (`TEST_DB=neon`). Nothing is deployed publicly yet.
 
-Not built yet: 3DS (UC-003) and the Stripe adapter, status sync for results that never arrive, failover to a second PSP, the public demo. Stack: [TypeScript, Cloudflare Workers, PostgreSQL on Neon](docs/05_architecture/architectural_decisions.md#adr-009-implementation-stack).
+The Stripe adapter was checked by hand against the live test API, and end to end through a real `wrangler dev` Worker, a real PSP webhook delivered by the Stripe CLI, and a real 3DS challenge completed in a browser — it has no automated tests of its own (driving a hosted authentication page is not something a unit test does).
+
+Not built yet: failover to a second PSP, the public demo. Stack: [TypeScript, Cloudflare Workers, PostgreSQL on Neon](docs/05_architecture/architectural_decisions.md#adr-009-implementation-stack).
 
 Planned order: core with the simulator → Stripe and 3DS → routing, failover and a public demo.
 
@@ -32,21 +34,24 @@ npm run dev       # needs DATABASE_URL and SIMULATOR_WEBHOOK_SECRET in .dev.vars
 
 | Folder | Contents |
 | --- | --- |
-| `src/core` | Payment logic |
+| `src/core` | Payment logic, including 3DS and the status machine |
 | `src/http` | API routes |
-| `src/outbox` | Event publishing, merchant webhooks, recovery of stuck attempts |
+| `src/outbox` | Event publishing, merchant webhooks, status sync |
+| `src/psp` | The Stripe adapter and the shared adapter interface |
 | `src/simulator` | The PSP simulator |
 | `test` | Tests, one per acceptance criterion in `test/uc` |
+
+To use Stripe locally: a test-mode Stripe account, `STRIPE_SECRET_KEY` in `.env`, and the [Stripe CLI](https://docs.stripe.com/stripe-cli) forwarding webhooks (`stripe listen --forward-to http://localhost:8787/webhooks/psp/stripe`) with its printed secret as `STRIPE_WEBHOOK_SECRET`. Without these two variables the Stripe adapter is simply not loaded.
 
 ## Scope of this release
 
 - Create a payment with an idempotency key, process it, retrieve it.
-- 3DS with challenge, redirect and expiry.
-- PSP webhooks: signed, deduplicated, safe out of order.
+- 3DS with challenge, frictionless authentication, an SCA exemption, and expiry verified against the PSP before failing.
+- PSP webhooks: signed, deduplicated, safe out of order; status sync when none arrives.
 - Merchant webhooks with retries, through an outbox.
-- Two PSPs with a static priority list and failover.
+- Two PSPs, chosen by a static priority list (failover itself is stage 3).
 
-Not in this release: capture and void, refunds, antifraud, smart routing, reconciliation, merchant UI. The performance and availability figures in the use cases are [targets, not claims](docs/05_architecture/architectural_decisions.md#adr-011-performance-and-availability-figures-are-targets).
+Not in this release: capture and void, refunds, antifraud, smart routing, reconciliation, merchant UI, failover. The performance and availability figures in the use cases are [targets, not claims](docs/05_architecture/architectural_decisions.md#adr-011-performance-and-availability-figures-are-targets).
 
 ## Map of the documents
 

@@ -1,22 +1,37 @@
 import { hmac } from '../core/crypto.ts'
 import { newId } from '../core/ids.ts'
 import type { Db } from '../db/db.ts'
-import type { AuthorizeRequest, PspAdapter, PspOutcome } from '../psp/types.ts'
+import type { AuthenticationFlow, AuthenticationResult, AuthorizeRequest, PspAdapter, PspOutcome, StatusCheck } from '../psp/types.ts'
+
+interface WebhookPlan {
+  type: 'payment.processing' | 'payment.succeeded' | 'payment.failed'
+  delayMs: number
+  repeat?: number
+}
 
 interface Behaviour {
-  status: 'succeeded' | 'failed' | 'processing'
+  status: 'succeeded' | 'failed' | 'processing' | 'requires_action'
   declineCode?: string
-  /** The charge happens, the caller gets no answer. */
+  authenticationFlow?: AuthenticationFlow
+  authenticationResult?: AuthenticationResult
+  nextActionType?: 'REDIRECT' | 'SDK_CHALLENGE'
+  /** The charge happens, the caller gets no answer (simulates a lost response). */
   timeout?: boolean
-  webhooks: { type: 'payment.processing' | 'payment.succeeded' | 'payment.failed'; delayMs: number; repeat?: number }[]
+  webhooks: WebhookPlan[]
 }
 
 const paid: Behaviour = { status: 'succeeded', webhooks: [{ type: 'payment.succeeded', delayMs: 0 }] }
 const declined = (declineCode: string): Behaviour => ({
   status: 'failed', declineCode, webhooks: [{ type: 'payment.failed', delayMs: 0 }],
 })
+/** A 3DS challenge that the simulator "resolves" after a short delay, like a customer completing it. */
+const challenge = (outcome: 'succeeded' | 'failed', extra: Partial<Behaviour> = {}): Behaviour => ({
+  status: 'requires_action', authenticationFlow: 'CHALLENGE', nextActionType: 'REDIRECT',
+  webhooks: [{ type: outcome === 'succeeded' ? 'payment.succeeded' : 'payment.failed', delayMs: 0 }],
+  ...extra,
+})
 
-/** docs/08_integrations/psp_status_mapping.md. 3DS tokens arrive with stage 2. */
+/** docs/08_integrations/psp_status_mapping.md. */
 export const BEHAVIOURS: Record<string, Behaviour> = {
   pm_test_success: paid,
   pm_test_decline: declined('generic_decline'),
@@ -30,6 +45,14 @@ export const BEHAVIOURS: Record<string, Behaviour> = {
     webhooks: [{ type: 'payment.succeeded', delayMs: 0 }, { type: 'payment.processing', delayMs: 1000 }],
   },
   pm_test_webhook_missing: { status: 'processing', webhooks: [] },
+  // 3DS (UC-003).
+  pm_test_3ds_frictionless: { status: 'succeeded', authenticationFlow: 'FRICTIONLESS', authenticationResult: 'FRICTIONLESS_AUTHENTICATED', webhooks: [{ type: 'payment.succeeded', delayMs: 0 }] },
+  pm_test_exemption_accepted: { status: 'succeeded', authenticationFlow: 'FRICTIONLESS', authenticationResult: 'EXEMPTION_ACCEPTED', webhooks: [{ type: 'payment.succeeded', delayMs: 0 }] },
+  pm_test_3ds_required: challenge('succeeded'),
+  pm_test_3ds_auth_failed: challenge('failed', { declineCode: 'authentication_failed' }),
+  pm_test_3ds_webhook_duplicate: { ...challenge('succeeded'), webhooks: [{ type: 'payment.succeeded', delayMs: 0, repeat: 2 }] },
+  // The customer never returns; only status sync (which finds nothing final) can resolve this.
+  pm_test_3ds_abandoned: { status: 'requires_action', authenticationFlow: 'CHALLENGE', nextActionType: 'REDIRECT', webhooks: [] },
 }
 
 export class Simulator {
@@ -47,6 +70,7 @@ export class Simulator {
     code: 'simulator',
     supports: (token) => Object.hasOwn(BEHAVIOURS, token),
     authorize: (request) => this.authorize(request),
+    checkStatus: (reference) => this.checkStatus(reference),
   }
 
   private async authorize(request: AuthorizeRequest): Promise<PspOutcome> {
@@ -66,7 +90,7 @@ export class Simulator {
       )
       if (!created.length) {
         const [charge] = await q.query(`select * from simulator_charges where idempotency_key = $1`, [request.idempotencyKey])
-        return outcomeOf(charge.status, charge.reference, charge.decline_code)
+        return outcomeOf(behaviour, charge.status, charge.reference, charge.decline_code)
       }
       for (const hook of behaviour.webhooks) {
         const eventId = `simevt_${newId().replaceAll('-', '')}`
@@ -84,11 +108,17 @@ export class Simulator {
             [eventId, body, new Date(at.getTime() + hook.delayMs)])
         }
       }
-      return outcomeOf(behaviour.status, reference, behaviour.declineCode)
+      return outcomeOf(behaviour, behaviour.status, reference, behaviour.declineCode)
     })
     // Thrown after commit: the simulator did charge, the platform does not know.
     if (behaviour.timeout && result.kind !== 'unavailable') throw new Error('simulated timeout')
     return result
+  }
+
+  private async checkStatus(reference: string): Promise<StatusCheck> {
+    const [charge] = await this.db.query(`select * from simulator_charges where reference = $1`, [reference])
+    if (!charge || charge.status === 'processing' || charge.status === 'requires_action') return { final: false }
+    return { final: true, outcome: outcomeOf(BEHAVIOURS[charge.token], charge.status, charge.reference, charge.decline_code) }
   }
 
   /** Sends due webhooks to the platform, retrying like a real PSP. */
@@ -112,8 +142,16 @@ export class Simulator {
   }
 }
 
-function outcomeOf(status: string, reference: string, declineCode?: string | null): PspOutcome {
-  if (status === 'succeeded') return { kind: 'succeeded', reference }
+function outcomeOf(behaviour: Behaviour | undefined, status: string, reference: string, declineCode?: string | null): PspOutcome {
+  if (status === 'succeeded') {
+    return { kind: 'succeeded', reference, authenticationFlow: behaviour?.authenticationFlow, authenticationResult: behaviour?.authenticationResult }
+  }
   if (status === 'failed') return { kind: 'declined', reference, declineCode: declineCode ?? 'generic_decline' }
+  if (status === 'requires_action') {
+    return {
+      kind: 'requires_action', reference, authenticationFlow: behaviour?.authenticationFlow === 'REDIRECT' ? 'REDIRECT' : 'CHALLENGE',
+      nextAction: { type: behaviour?.nextActionType ?? 'REDIRECT', url: `https://simulator.test/3ds/${reference}` },
+    }
+  }
   return { kind: 'pending', reference }
 }

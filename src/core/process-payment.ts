@@ -1,6 +1,6 @@
 import { pgCode, type Queryable } from '../db/db.ts'
 import type { PspAdapter, PspOutcome } from '../psp/types.ts'
-import { applyOutcome } from './apply-outcome.ts'
+import { applyOutcome, SYNC_DELAY_MS } from './apply-outcome.ts'
 import type { Context } from './context.ts'
 import { canonicalJson, sha256 } from './crypto.ts'
 import { ApiError } from './errors.ts'
@@ -9,6 +9,7 @@ import { checkRecord, expiry, findRecord } from './idempotency.ts'
 import { newId, publicId } from './ids.ts'
 import { checkReturnUrl, type Merchant } from './merchant.ts'
 import type { ProcessRequest } from './requests.ts'
+import { mayRequire3ds } from './three-ds.ts'
 import { paymentView } from './view.ts'
 
 export interface ProcessResult {
@@ -23,6 +24,7 @@ interface Execution {
   token: string
   amount: number
   currency: string
+  returnUrl?: string
   scope: EventScope
 }
 
@@ -87,6 +89,14 @@ async function prepare(ctx: Context, q: Queryable, command: Command, hash: strin
   if (!token) throw new ApiError(422, 'PAYMENT_METHOD_REQUIRED', 'payment_method_details.token is required')
   checkReturnUrl(merchant, request.return_url)
 
+  // UC-003 AF-008: checked before an Attempt is created, so a rejection here leaves no trace.
+  const needsAuthContext = mayRequire3ds(token)
+  const returnUrl = request.return_url ?? payment.return_url ?? undefined
+  const browserInfo = request.browser_info ?? payment.browser_info
+  if (needsAuthContext && (!returnUrl || !browserInfo)) {
+    throw new ApiError(422, 'MISSING_AUTHENTICATION_CONTEXT', 'return_url and browser_info are required: this payment method may require 3DS')
+  }
+
   const scope: EventScope = {
     merchantId: merchant.id, paymentId, correlationId: payment.correlation_id, causationId: correlationId,
   }
@@ -96,17 +106,18 @@ async function prepare(ctx: Context, q: Queryable, command: Command, hash: strin
     .filter((p): p is PspAdapter => !!p && p.supports(token, payment.currency))
   const psp = candidates[0]
   if (!psp) {
-    await emit(ctx, q, 'payment.processing_failed', scope, { reason: 'NO_ROUTE_AVAILABLE' })
+    const reason = needsAuthContext ? 'NO_3DS_CAPABLE_ROUTE_AVAILABLE' : 'NO_ROUTE_AVAILABLE'
+    await emit(ctx, q, 'payment.processing_failed', scope, { reason })
     // Nobody will retry an automatic payment, so it ends here (UC-002 AF-008).
     if (payment.processing_mode === 'AUTO_PROCESS') {
       await q.query(
-        `update payments set status = 'FAILED', failure_code = 'NO_ROUTE_AVAILABLE', failure_category = 'CONFIGURATION',
-           failure_retryable = false, updated_at = $2 where id = $1`,
-        [paymentId, at],
+        `update payments set status = 'FAILED', failure_code = $2, failure_category = 'CONFIGURATION',
+           failure_retryable = false, updated_at = $3 where id = $1`,
+        [paymentId, reason, at],
       )
       await emit(ctx, q, 'payment.failed', scope, { payment: await paymentView(q, paymentId) })
     }
-    return complete(422, new ApiError(422, 'NO_ROUTE_AVAILABLE', 'No PSP can process this payment').body(correlationId))
+    return complete(422, new ApiError(422, reason, 'No PSP can process this payment').body(correlationId))
   }
 
   const [{ next }] = await q.query(
@@ -123,10 +134,10 @@ async function prepare(ctx: Context, q: Queryable, command: Command, hash: strin
   )
   await q.query(
     `insert into payment_attempts (id, payment_id, routing_decision_id, attempt_number, psp, amount, currency,
-       psp_idempotency_key, created_at, updated_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
+       psp_idempotency_key, created_at, updated_at, next_sync_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10)`,
     [attemptId, paymentId, decisionId, next, psp.code, payment.amount, payment.currency,
-      `pop_attempt_${publicId('pa', attemptId)}`, at],
+      `pop_attempt_${publicId('pa', attemptId)}`, at, new Date(at.getTime() + SYNC_DELAY_MS)],
   )
   await q.query(
     `update payments set status = 'PROCESSING', payment_method_token = $2, return_url = coalesce($3, return_url),
@@ -147,7 +158,7 @@ async function prepare(ctx: Context, q: Queryable, command: Command, hash: strin
   await emit(ctx, q, 'payment.processing_started', attemptScope)
   await emit(ctx, q, 'routing_decision.created', attemptScope)
   await emit(ctx, q, 'payment_attempt.created', attemptScope)
-  return { psp, attemptId, token, amount: Number(payment.amount), currency: payment.currency, scope: attemptScope }
+  return { psp, attemptId, token, amount: Number(payment.amount), currency: payment.currency, returnUrl, scope: attemptScope }
 }
 
 /** UC-002. */
@@ -161,7 +172,7 @@ export async function processPayment(ctx: Context, command: Command): Promise<Pr
     throw error
   }
   if ('status' in prepared) return prepared
-  const { psp, attemptId, token, amount, currency, scope } = prepared
+  const { psp, attemptId, token, amount, currency, returnUrl, scope } = prepared
 
   await ctx.db.tx(async (q) => {
     await q.query(`update payment_attempts set status = 'PROCESSING', updated_at = $2 where id = $1`, [attemptId, ctx.now()])
@@ -173,7 +184,7 @@ export async function processPayment(ctx: Context, command: Command): Promise<Pr
   try {
     outcome = await psp.authorize({
       attemptId: publicId('pa', attemptId), idempotencyKey: `pop_attempt_${publicId('pa', attemptId)}`,
-      token, amount, currency,
+      token, amount, currency, returnUrl,
     })
   } catch {
     outcome = { kind: 'unknown' }

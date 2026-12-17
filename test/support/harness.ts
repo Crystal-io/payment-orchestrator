@@ -153,6 +153,10 @@ export async function createHarness() {
     return { status: response.status, headers: response.headers, body }
   }
 
+  const browserInfo = {
+    accept_header: 'text/html', color_depth: 24, java_enabled: false, javascript_enabled: true,
+    language: 'en-US', screen_height: 1080, screen_width: 1920, time_zone_offset: 0, user_agent: 'test-agent',
+  }
   const paymentBody = (overrides: Record<string, unknown> = {}) => ({
     amount: 10000,
     currency: 'EUR',
@@ -160,6 +164,9 @@ export async function createHarness() {
     order_id: 'order-1001',
     processing_mode: 'CREATE_ONLY',
     payment_method_details: { token: 'pm_test_success' },
+    // Harmless for tokens that never need it; present so 3DS tests need not repeat it.
+    return_url: 'https://shop.test/return',
+    browser_info: browserInfo,
     ...overrides,
   })
 

@@ -126,3 +126,29 @@ The contracts and the schema in this repository do not depend on the choice. The
 **Consequence.** Without traffic, a retry scheduled for 10 seconds or 1 minute later happens at the next cron run. The public demo (stage 3) needs precise timers: Queues or Durable Object alarms.
 
 PGlite has a single connection, so row locks and parallel requests are only proven by a run on a real server.
+
+## ADR-013. No separate 3DS-capability matrix
+
+**Status:** Accepted
+
+**Context.** UC-003 distinguishes `NO_ROUTE_AVAILABLE` (UC-002, no PSP at all) from `NO_3DS_CAPABLE_ROUTE_AVAILABLE` (a route exists but none support 3DS). In this platform, every adapter that knows a token at all can run it through 3DS; there is no PSP that handles a token yet refuses 3DS for it.
+
+**Decision.** A fixed set of tokens is classified as "may require 3DS" ([src/core/three-ds.ts](../../src/core/three-ds.ts)), independent of which adapter ends up chosen. Routing returns `NO_3DS_CAPABLE_ROUTE_AVAILABLE` when no PSP supports the token and the token is in that set, `NO_ROUTE_AVAILABLE` otherwise. The same set gates `MISSING_AUTHENTICATION_CONTEXT` (AF-008).
+
+**Why.** A real capability matrix (this PSP supports the method but not 3DS for it) has no adapter to exercise it in this release, so building one would be untested and speculative. The observable behaviour the acceptance criteria ask for is still correct.
+
+## ADR-014. Status sync asks the PSP directly
+
+**Status:** Accepted
+
+**Decision.** `src/outbox/status-sync.ts` calls an adapter's optional `checkStatus(reference)` for any active attempt whose `next_sync_at` is due, and for an expired 3DS session before failing it (BR-3DS-016). An attempt that never got a PSP reference (a crash before or during the call) still falls back to the earlier blind guess (`unavailable`/`unknown`) because there is nothing to ask about. After 24 hours with no final answer, the payment is flagged `requires_review` instead of being asked about forever.
+
+**Why.** The former sweep only guessed; a real "late success after a timeout" (UC-002 AC-005, UC-003 AC-010) could sit unresolved until a webhook happened to arrive. Both adapters built so far implement `checkStatus`, so this path is exercised, not theoretical.
+
+## ADR-015. A fixed 15-minute authentication window
+
+**Status:** Accepted
+
+**Decision.** Every 3DS challenge expires 15 minutes after it is created (`AUTHENTICATION_TTL_MS`), matching NFR-3DS-015's default. It is not read from merchant configuration yet.
+
+**Why.** No use case in this release lets a merchant configure it, and a fixed, documented default is easier to verify than an unused configuration path.

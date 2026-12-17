@@ -5,6 +5,9 @@ import { createRuntime } from './runtime.ts'
 interface Env {
   DATABASE_URL: string
   SIMULATOR_WEBHOOK_SECRET: string
+  /** Both optional: the Stripe adapter is off when absent (tests, and dev without a Stripe account). */
+  STRIPE_SECRET_KEY?: string
+  STRIPE_WEBHOOK_SECRET?: string
 }
 
 neonConfig.webSocketConstructor = WebSocket
@@ -18,6 +21,8 @@ async function withRuntime<T>(env: Env, ctx: ExecutionContext, work: (runtime: R
   const runtime: Runtime = createRuntime({
     db: poolDb(pool),
     simulatorSecret: env.SIMULATOR_WEBHOOK_SECRET,
+    stripe: env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET
+      ? { secretKey: env.STRIPE_SECRET_KEY, webhookSecret: env.STRIPE_WEBHOOK_SECRET } : undefined,
     afterRequest: (request) => {
       const url = new URL(request.url)
       // The webhook route is also called by the tick itself, which already dispatches.

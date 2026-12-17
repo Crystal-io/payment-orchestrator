@@ -17,8 +17,12 @@ for (const [name, prefix] of Object.entries(generated)) {
 }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const stripeKey = envValue('STRIPE_SECRET_KEY')
+const stripeWebhookSecret = envValue('STRIPE_WEBHOOK_SECRET')
 writeFileSync(
   join(root, '.dev.vars'),
-  `DATABASE_URL=${databaseUrl()}\nSIMULATOR_WEBHOOK_SECRET=${envValue('SIMULATOR_WEBHOOK_SECRET')}\n`,
+  `DATABASE_URL=${databaseUrl()}\nSIMULATOR_WEBHOOK_SECRET=${envValue('SIMULATOR_WEBHOOK_SECRET')}\n`
+  + (stripeKey ? `STRIPE_SECRET_KEY=${stripeKey}\n` : '')
+  + (stripeWebhookSecret ? `STRIPE_WEBHOOK_SECRET=${stripeWebhookSecret}\n` : ''),
 )
-console.log('.dev.vars written for wrangler dev')
+console.log(`.dev.vars written for wrangler dev${stripeKey ? ' (with Stripe)' : ' (no Stripe key set)'}`)
