@@ -1,0 +1,431 @@
+openapi: 3.1.0
+info:
+  title: Payment Orchestration Platform API
+  version: 1.0.0
+  description: |
+    Merchant-facing API. Test money only: no card numbers are accepted anywhere.
+    Scenarios: UC-001 (create), UC-002 (process), UC-003 (3DS).
+    Status names: docs/03_core_domain/status_model.md.
+servers:
+  - url: http://localhost:8787
+    description: Local development
+
+tags:
+  - name: Payments
+  - name: PSP webhooks
+
+security:
+  - apiKey: []
+
+paths:
+  /v1/payments:
+    post:
+      tags: [Payments]
+      operationId: createPayment
+      summary: Create a payment (UC-001)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePaymentRequest' }
+            example:
+              amount: 10000
+              currency: EUR
+              payment_method: card
+              order_id: order-1001
+              processing_mode: CREATE_ONLY
+      responses:
+        '201':
+          description: Payment created. The status is `CREATED` also with `AUTO_PROCESS`, processing runs afterwards.
+          headers:
+            Correlation-Id: { $ref: '#/components/headers/CorrelationId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '200':
+          description: Replay of the same key with the same payload. The original response body, no new payment, no new events.
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400':
+          description: '`INVALID_REQUEST`, `MISSING_IDEMPOTENCY_KEY`, `UNSUPPORTED_API_VERSION`'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`FORBIDDEN`, `MERCHANT_NOT_ACTIVE`'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: '`IDEMPOTENCY_PAYLOAD_MISMATCH`, `IDEMPOTENCY_KEY_EXPIRED`'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '422':
+          description: '`UNSUPPORTED_CURRENCY`, `UNSUPPORTED_PAYMENT_METHOD`, `INVALID_AMOUNT`, `INVALID_RETURN_URL`'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/payments/{payment_id}:
+    parameters:
+      - $ref: '#/components/parameters/PaymentId'
+    get:
+      tags: [Payments]
+      operationId: getPayment
+      summary: Retrieve the current state of a payment
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Current state
+          content: { application/json: { schema: { $ref: '#/components/schemas/Payment' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/PaymentNotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/payments/{payment_id}/process:
+    parameters:
+      - $ref: '#/components/parameters/PaymentId'
+    post:
+      tags: [Payments]
+      operationId: processPayment
+      summary: Execute a payment (UC-002, UC-003)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProcessPaymentRequest' }
+      responses: &processResponses
+        '200':
+          description: |
+            The command was handled. Read `status`: `SUCCEEDED`, `FAILED`, `PROCESSING` or `REQUIRES_ACTION`.
+            A terminal payment, or one with an active attempt, is returned as it is, without calling a PSP.
+            A replay of the same key returns the stored response with `Idempotent-Replayed: true`.
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400':
+          description: '`INVALID_REQUEST`, `MISSING_IDEMPOTENCY_KEY`, `UNSUPPORTED_API_VERSION`'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`FORBIDDEN`, `MERCHANT_NOT_ACTIVE`'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404': { $ref: '#/components/responses/PaymentNotFound' }
+        '409':
+          description: '`PROCESSING_IN_PROGRESS`, `PAYMENT_LOCKED`, `IDEMPOTENCY_PAYLOAD_MISMATCH`, `IDEMPOTENCY_KEY_EXPIRED`'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '422':
+          description: '`NO_ROUTE_AVAILABLE`, `NO_3DS_CAPABLE_ROUTE_AVAILABLE`, `MISSING_AUTHENTICATION_CONTEXT`, `INVALID_RETURN_URL`, `PAYMENT_METHOD_REQUIRED`'
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/payments/{payment_id}/confirm:
+    parameters:
+      - $ref: '#/components/parameters/PaymentId'
+    post:
+      tags: [Payments]
+      operationId: confirmPayment
+      summary: Confirm a `MANUAL_CONFIRM` payment. Same behaviour and idempotency scope as `/process`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProcessPaymentRequest' }
+      responses: *processResponses
+
+  /v1/payments/{payment_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/PaymentId'
+    get:
+      tags: [Payments]
+      operationId: listPaymentEvents
+      summary: Event journal of one payment, oldest first
+      responses:
+        '200':
+          description: Events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/PaymentNotFound' }
+
+  /webhooks/psp/{psp_code}:
+    post:
+      tags: [PSP webhooks]
+      operationId: receivePspWebhook
+      summary: Notification from a PSP. See docs/07_contracts/webhooks/psp_webhook_contract.md
+      security: []
+      parameters:
+        - name: psp_code
+          in: path
+          required: true
+          schema: { type: string, enum: [stripe, simulator] }
+        - name: Stripe-Signature
+          in: header
+          schema: { type: string }
+        - name: Simulator-Signature
+          in: header
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: 'Accepted: applied, duplicate, stale or unmatched' }
+        '400': { description: '`INVALID_SIGNATURE`' }
+        '404': { description: Unknown PSP code }
+        '503': { description: 'Payment is locked or storage failed, the PSP must retry' }
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: Merchant API key (test keys only)
+
+  parameters:
+    PaymentId:
+      name: payment_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/PaymentId' }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique per merchant (create) or per merchant and payment (process). Kept at least 24 hours, never reused.
+      schema: { type: string, minLength: 1, maxLength: 255 }
+    CorrelationId:
+      name: Correlation-Id
+      in: header
+      required: false
+      description: Generated by the platform when missing
+      schema: { type: string, maxLength: 128 }
+    ApiVersion:
+      name: API-Version
+      in: header
+      required: false
+      schema: { type: string, default: '1' }
+
+  headers:
+    CorrelationId:
+      schema: { type: string }
+    IdempotentReplayed:
+      schema: { type: string, enum: ['true'] }
+
+  responses:
+    Unauthorized:
+      description: '`UNAUTHORIZED`'
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    PaymentNotFound:
+      description: '`PAYMENT_NOT_FOUND`, also for a payment of another merchant'
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    RateLimited:
+      description: '`RATE_LIMITED`'
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    InternalError:
+      description: '`INTERNAL_ERROR`. Nothing was partially saved. Retry with the same key.'
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  schemas:
+    PaymentId:
+      type: string
+      pattern: '^pay_[0-9a-f]{32}$'
+
+    PaymentStatus:
+      type: string
+      enum: [CREATED, PROCESSING, REQUIRES_ACTION, SUCCEEDED, FAILED]
+
+    ProcessingMode:
+      type: string
+      enum: [AUTO_PROCESS, CREATE_ONLY, MANUAL_CONFIRM]
+
+    PaymentMethodDetails:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: Platform test token, see docs/08_integrations/psp_status_mapping.md
+          pattern: '^pm_test_[a-z0-9_]+$'
+
+    BrowserInfo:
+      type: object
+      additionalProperties: false
+      required: [accept_header, color_depth, java_enabled, javascript_enabled, language, screen_height, screen_width, time_zone_offset, user_agent]
+      properties:
+        accept_header: { type: string }
+        color_depth: { type: integer }
+        java_enabled: { type: boolean }
+        javascript_enabled: { type: boolean }
+        language: { type: string }
+        screen_height: { type: integer }
+        screen_width: { type: integer }
+        time_zone_offset: { type: integer }
+        user_agent: { type: string }
+
+    Metadata:
+      type: object
+      maxProperties: 20
+      additionalProperties: { type: string, maxLength: 500 }
+
+    CreatePaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [amount, currency, payment_method, order_id]
+      properties:
+        amount:
+          type: integer
+          description: Minor units. Zero, negative or outside merchant limits gives 422 `INVALID_AMOUNT`.
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        payment_method:
+          type: string
+          description: '`card` in this release. Anything not enabled for the merchant gives 422.'
+        order_id: { type: string, minLength: 1, maxLength: 128 }
+        customer_id: { type: string, maxLength: 128 }
+        description: { type: string, maxLength: 500 }
+        processing_mode:
+          $ref: '#/components/schemas/ProcessingMode'
+          description: Default is the merchant's setting, `AUTO_PROCESS` if it has none
+        payment_method_details:
+          $ref: '#/components/schemas/PaymentMethodDetails'
+          description: Required for `AUTO_PROCESS` to succeed
+        return_url: { type: string, format: uri }
+        browser_info: { $ref: '#/components/schemas/BrowserInfo' }
+        customer_ip: { type: string }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    ProcessPaymentRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        payment_method_details: { $ref: '#/components/schemas/PaymentMethodDetails' }
+        return_url: { type: string, format: uri }
+        browser_info: { $ref: '#/components/schemas/BrowserInfo' }
+        customer_ip: { type: string }
+        customer_email: { type: string, format: email }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+
+    NextAction:
+      type: object
+      required: [type, expires_at]
+      properties:
+        type: { type: string, enum: [REDIRECT, SDK_CHALLENGE] }
+        url: { type: string, format: uri }
+        method: { type: string, enum: [GET, POST] }
+        sdk_payload: { type: object }
+        expires_at: { type: string, format: date-time }
+
+    Failure:
+      type: object
+      required: [code, category, retryable]
+      properties:
+        code:
+          type: string
+          enum: [CARD_DECLINED, INSUFFICIENT_FUNDS, EXPIRED_CARD, STOLEN_CARD, DO_NOT_HONOR, AUTHENTICATION_FAILED, AUTHENTICATION_EXPIRED, PSP_UNAVAILABLE, PSP_CONFIGURATION_ERROR, PSP_INVALID_REQUEST, NO_ROUTE_AVAILABLE, MISSING_AUTHENTICATION_CONTEXT]
+        category:
+          type: string
+          enum: [CUSTOMER_PAYMENT_METHOD, CUSTOMER_AUTHENTICATION, TECHNICAL, CONFIGURATION]
+        retryable: { type: boolean }
+
+    Authentication:
+      type: object
+      required: [required]
+      properties:
+        required: { type: boolean }
+        flow: { type: string, enum: [FRICTIONLESS, CHALLENGE, REDIRECT] }
+        result: { type: string, enum: [AUTHENTICATED, FRICTIONLESS_AUTHENTICATED, EXEMPTION_ACCEPTED, AUTHENTICATION_FAILED, AUTHENTICATION_EXPIRED] }
+
+    Payment:
+      type: object
+      required: [payment_id, status, amount, currency, payment_method, processing_mode, order_id, next_action, correlation_id, created_at, updated_at]
+      properties:
+        payment_id: { $ref: '#/components/schemas/PaymentId' }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        amount: { type: integer }
+        currency: { type: string }
+        payment_method: { type: string }
+        processing_mode: { $ref: '#/components/schemas/ProcessingMode' }
+        order_id: { type: string }
+        customer_id: { type: string }
+        description: { type: string }
+        metadata: { $ref: '#/components/schemas/Metadata' }
+        next_action:
+          oneOf:
+            - { $ref: '#/components/schemas/NextAction' }
+            - { type: 'null' }
+        pending_reason:
+          type: string
+          enum: [PSP_ASYNC_PROCESSING, PSP_RESPONSE_TIMEOUT, AWAITING_PSP_AUTHENTICATION_RESULT]
+        failure: { $ref: '#/components/schemas/Failure' }
+        authentication: { $ref: '#/components/schemas/Authentication' }
+        payment_attempt_id: { type: string, pattern: '^pa_[0-9a-f]{32}$' }
+        routing_decision_id: { type: string, pattern: '^rd_[0-9a-f]{32}$' }
+        transaction_id: { type: string, pattern: '^txn_[0-9a-f]{32}$' }
+        psp: { type: string, enum: [stripe, simulator] }
+        requires_review: { type: boolean }
+        correlation_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Event:
+      type: object
+      description: See docs/07_contracts/events/event_catalog.md
+      required: [event_id, event_type, occurred_at, merchant_id, correlation_id, schema_version]
+      properties:
+        event_id: { type: string }
+        event_type: { type: string }
+        occurred_at: { type: string, format: date-time }
+        merchant_id: { type: string }
+        payment_id: { $ref: '#/components/schemas/PaymentId' }
+        payment_attempt_id: { type: string }
+        routing_decision_id: { type: string }
+        authentication_session_id: { type: string }
+        correlation_id: { type: string }
+        causation_id: { type: string }
+        trace_id: { type: string }
+        schema_version: { type: string }
+        data: { type: object }
+
+    Error:
+      type: object
+      required: [error_code, message, correlation_id]
+      properties:
+        error_code: { type: string }
+        message: { type: string }
+        correlation_id: { type: string }
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              issue: { type: string }
